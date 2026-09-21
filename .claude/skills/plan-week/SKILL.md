@@ -58,6 +58,18 @@ for its Monday start; `current_week = floor((today − start)/7) + 1`. Pass that
    makes step 4's habit adherence real — without it, the vault's Log only has
    whatever got pulled by a `/today` run sometime last week, which may be
    nothing. Note anything imported into the Inbox for step 5.
+
+   **Then close out last week's Notion dashboard (housekeeping).** Every occurrence
+   row from last week should end at a **terminal status** — none left "Not started".
+   Query the Task List DB for last week's rows (Date within last Mon–Sun) and set
+   each **Done** (the step/habit occurrence actually happened — cross-check the
+   vault done-state + the habit's `## Log`) or **Removed** (it slipped, was deferred
+   to a later week, was parked, or the step no longer exists). This stops stale
+   "Not started" rows — and orphans left behind by reschedules — from piling up,
+   since `sync_occurrences` only upserts and **never** prunes. Done via the **Notion
+   connector** (`query_data_sources` for the rows + `update_page` per row), not
+   `sync_occurrences`; the DB's Status options are
+   Backlog / Not started / In progress / **Removed** / **Done**.
 2. **Read** `planning/planning-config.md` (dials, capacity) + `notes/planning/VISION.md`
    (the goals to weigh against).
 3. **Execution score:** `read_time_blocks(last Monday)` → for each block, is its step
@@ -137,11 +149,11 @@ for its Monday start; `current_week = floor((today − start)/7) + 1`. Pass that
     one row per habit occurrence + one row per step due this week, no
     container-level page. Report what was created vs. updated.
 
-**Known limitation (not fixed here):** if `/plan-day` is later run to refine a
-day this skill already scheduled, `schedule_task`'s existing dedup-guard
-(one block per taskId per week) will reject re-scheduling the same step —
-resolving that (e.g. an explicit "replace" path) is a follow-up for when
-`/plan-day`'s on-demand role is actually built out, not before.
+**Rescheduling (previously a limitation, now supported):** moving a step this
+skill already placed no longer trips the dedup guard — `schedule_task(...,
+replace=True)` moves it in one call, `move_time_block(block_id, ...)` drags/resizes
+an existing block by id (from `read_time_blocks`), and `delete_time_block(...)`
+drops a stale one. `/plan-day` uses these to refine a day without conflict.
 
 ## Rules
 

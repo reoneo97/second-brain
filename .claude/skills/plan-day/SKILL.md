@@ -30,8 +30,11 @@ its container's cycle/roadmap/priority. `size` → block duration (S30/M60/L120)
   pass `done=false` for the plannable backlog. Each has an `id` = `path:line`.
 - `list_projects(...)` — the phase containers (context / carryover, done/total)
 - `read_time_blocks(date?)` — what's already booked; `source:'gcal'` = calendar busy
-- `schedule_task(task_id, date, start_hour, start_minute, duration_minutes?)` — write a
-  block for a step (`task_id` = its `path:line`)
+- `schedule_task(task_id, date, start_hour, start_minute, duration_minutes?, replace?)` — write a
+  block for a step (`task_id` = its `path:line`); `replace=True` moves a step already placed this week
+- `move_time_block(block_id, date?, start_hour?, start_minute?, duration_minutes?)` — drag/resize an
+  existing block in place, keeping its id (ids come from `read_time_blocks`); the clean in-week reschedule
+- `delete_time_block(block_id? | task_id?, date?)` — remove a stale/unwanted block (never a gcal busy-time)
 - `update_task(task_id, fields)` — set `size`/`due`/`done` on a step's checkbox
 
 ## Steps

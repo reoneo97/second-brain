@@ -143,11 +143,40 @@ def read_time_blocks(week_start: str | None = None, date: str | None = None) -> 
 @mcp.tool()
 @logged
 def schedule_task(task_id: str, date: str, start_hour: int, start_minute: int,
-                  duration_minutes: int | None = None) -> dict:
+                  duration_minutes: int | None = None, replace: bool = False) -> dict:
     """Write a time block for a step into the Time Blocks plugin. `task_id` is a
-    step's "<path>:<line>" id. Duration defaults from the step's size. After
-    scheduling, run `time-blocks:refresh` in Obsidian to re-render."""
-    return _schedule.schedule_task(task_id, date, start_hour, start_minute, duration_minutes)
+    step's "<path>:<line>" id. Duration defaults from the step's size.
+    `replace=True` moves an already-scheduled step: any conflicting block for it
+    that week (same day, for a habit) is removed first — so rescheduling within a
+    week is one call, not a dedup error. After scheduling, run
+    `time-blocks:refresh` in Obsidian to re-render."""
+    return _schedule.schedule_task(task_id, date, start_hour, start_minute,
+                                   duration_minutes, replace=replace)
+
+
+@mcp.tool()
+@logged
+def move_time_block(block_id: str, date: str | None = None,
+                    start_hour: int | None = None, start_minute: int | None = None,
+                    duration_minutes: int | None = None) -> dict:
+    """Move/resize an existing block in place, keeping its id (block ids come
+    from read_time_blocks). Only the fields you pass change; the rest stay. The
+    clean way to reschedule a task within the week — no dedup guard, no orphan.
+    Won't touch a gcal busy-time. Run `time-blocks:refresh` after."""
+    return _schedule.move_time_block(block_id, date=date, start_hour=start_hour,
+                                     start_minute=start_minute,
+                                     duration_minutes=duration_minutes)
+
+
+@mcp.tool()
+@logged
+def delete_time_block(block_id: str | None = None, task_id: str | None = None,
+                      date: str | None = None) -> dict:
+    """Delete scheduled task block(s). Identify by exact `block_id`, or by
+    `task_id` (optionally narrowed to a `date`). Deletes every match, so
+    `task_id` alone clears all of that step's blocks that week. Never deletes a
+    gcal busy-time. Run `time-blocks:refresh` after."""
+    return _schedule.delete_time_block(block_id=block_id, task_id=task_id, date=date)
 
 
 if __name__ == "__main__":
