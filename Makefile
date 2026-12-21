@@ -11,7 +11,7 @@ PY    := $(VENV)/bin/python
 PIP   := $(VENV)/bin/pip
 SERVER:= $(ROOT)/mcp/server.py
 
-.PHONY: setup venv register check audit clean help
+.PHONY: setup venv register check audit clean help ink-setup ink-test ink-dry ink
 
 help:
 	@echo "make setup     — venv + deps + register the MCP (run once per machine)"
@@ -20,6 +20,10 @@ help:
 	@echo "make check     — smoke test: tools register + tasks parse"
 	@echo "make audit     — summarize mcp/logs/tool_calls.jsonl (calls, errors, sessions)"
 	@echo "make clean     — remove the venv"
+	@echo "make ink-setup — paper_ink venv + deps + starter config (ingest/, see docs/ipad-day1.md)"
+	@echo "make ink-dry   — paper_ink ingest --dry-run (what would be transcribed, where)"
+	@echo "make ink       — paper_ink ingest (transcribe + write notes)"
+	@echo "make ink-test  — paper_ink tests (no network, no Claude calls)"
 
 setup: venv register
 	@echo ""
@@ -58,3 +62,22 @@ audit:
 
 clean:
 	rm -rf "$(VENV)"
+
+# --- paper_ink: iPad handwriting + highlights → vault (ingest/) ---------------
+INK_VENV := $(ROOT)/ingest/.venv
+INK_PY   := $(INK_VENV)/bin/python
+
+ink-setup:
+	python3 -m venv "$(INK_VENV)"
+	"$(INK_VENV)/bin/pip" install -q --upgrade pip
+	"$(INK_VENV)/bin/pip" install -q -r "$(ROOT)/ingest/requirements.txt"
+	SECOND_BRAIN_VAULT="$(VAULT)" "$(INK_PY)" "$(ROOT)/ingest/paper_ink.py" init
+
+ink-test:
+	cd "$(ROOT)/ingest" && "$(INK_PY)" -m pytest -q test_paper_ink.py
+
+ink-dry:
+	"$(INK_PY)" "$(ROOT)/ingest/paper_ink.py" ingest --dry-run
+
+ink:
+	"$(INK_PY)" "$(ROOT)/ingest/paper_ink.py" ingest

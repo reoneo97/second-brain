@@ -15,3 +15,6 @@ mcp/.env
 
 # MCP tool-call playback log
 mcp/logs/
+
+# paper_ink venv
+ingest/.venv/
