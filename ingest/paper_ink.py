@@ -582,18 +582,18 @@ def build_prompt(paper: Paper, page: InkPage, highlights: list[Highlight], inbox
 class ApiTranscriber:
     """Anthropic API. Credentials: `ant auth login` profile or ANTHROPIC_API_KEY (never printed)."""
 
-    def __init__(self, model: str, effort: str):
+    def __init__(self, model: str, effort: str, system: str = SYSTEM_PROMPT):
         import anthropic
         self.anthropic = anthropic
         self.client = anthropic.Anthropic()
-        self.model, self.effort = model, effort
+        self.model, self.effort, self.system = model, effort, system
 
     def transcribe(self, page_jpg: bytes, ink_jpg: bytes, context: str, schema: dict) -> dict:
         img = lambda b: {"type": "image", "source": {  # noqa: E731
             "type": "base64", "media_type": "image/jpeg", "data": base64.standard_b64encode(b).decode()}}
         content = [img(ink_jpg)] + ([img(page_jpg)] if page_jpg != ink_jpg else []) + [{"type": "text", "text": context}]
         resp = self.client.beta.messages.create(
-            model=self.model, max_tokens=16000, system=SYSTEM_PROMPT,
+            model=self.model, max_tokens=16000, system=self.system,
             messages=[{"role": "user", "content": content}],
             output_config={"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
@@ -610,7 +610,8 @@ class ApiTranscriber:
 class CliTranscriber:
     """Logged-in Claude Code via `claude -p` — counts against your plan, no API key."""
 
-    def __init__(self, model: str, effort: str, tmp: Path):
+    def __init__(self, model: str, effort: str, tmp: Path, system: str = SYSTEM_PROMPT):
+        self.system = system
         # cron runs with a bare PATH: also look where Claude Code usually installs itself
         self.claude = shutil.which("claude") or next(
             (str(p) for p in (Path("~/.local/bin/claude").expanduser(), Path("/opt/homebrew/bin/claude"),
@@ -629,7 +630,7 @@ class CliTranscriber:
         prompt = (f"Read these image files: {', '.join(str(f) for f in files)}\n\n{context}\n\n"
                   "Return only the JSON object.")
         cmd = [self.claude, "-p", prompt, "--output-format", "json", "--json-schema", json.dumps(schema),
-               "--model", self.model, "--effort", self.effort, "--append-system-prompt", SYSTEM_PROMPT,
+               "--model", self.model, "--effort", self.effort, "--append-system-prompt", self.system,
                "--allowedTools", "Read", "--add-dir", str(d), "--no-session-persistence"]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, cwd=d)
         shutil.rmtree(d, ignore_errors=True)

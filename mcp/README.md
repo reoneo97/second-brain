@@ -34,6 +34,7 @@ reflows a file, so step ids (and existing blocks) stay valid.
 | `sync_plans(project_id?, dry_run=true)` | push containers → live Notion Task List (props + step checkboxes); `dry_run` needs no creds |
 | `read_time_blocks(week_start?, date?)` | scheduled blocks; `source='gcal'` = calendar busy |
 | `schedule_task(id, date, start_hour, start_minute, duration?)` | write a block for a step into `data.json` |
+| `search_images(query, k?, kind?, source?)` | search note screenshots + annotated paper pages by meaning and keywords; returns image `path`, embedding `notes`, caption (index built by `make index`, see `ingest/README.md`) |
 
 `sync_plans` is one-directional (vault → Notion) and **never changes Notion's
 schema** — it maps to existing options (`config.NOTION_*`), preflights they exist,

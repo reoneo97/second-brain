@@ -151,16 +151,33 @@ If the page isn't listed, either the reader keeps ink in its own format (switch 
 
 ✅ **Check:** `ingest/.venv/bin/python ingest/paper_ink.py status` shows the paper, its note now under `knowledge/`, and "EchoVault: cards". A note under 80 words is listed as "write a bit more".
 
+## Part E: make your existing images searchable (≈ 1 h, unattended)
+
+Your vault already holds about 640 screenshots: lecture frames, slides, diagrams.
+`image_index.py` has Claude read each one once (caption, description, verbatim
+math and text) and builds a local search index over them and over your annotated
+paper pages.
+
+```bash
+make index-dry                                                    # how many to describe
+ingest/.venv/bin/python ingest/image_index.py update --limit 20   # sample: check the captions look right
+make index                                                        # the rest, about an hour; safe to interrupt
+```
+
+✅ **Check:** `ingest/.venv/bin/python ingest/image_index.py search "<a slide you remember>" -k 3` finds it.
+In a Claude session launched in the second-brain repo, the `search_images` tool does the same and opens the image.
+
 ## Optional: run it every hour
 
 `crontab -e`:
 
 ```cron
-0 * * * * cd ~/Documents/Reo/data-science/second-brain && ingest/.venv/bin/python ingest/paper_ink.py ingest >> ~/Library/Logs/paper-ink.log 2>&1
+0 * * * * cd ~/Documents/Reo/data-science/second-brain && ingest/.venv/bin/python ingest/paper_ink.py ingest >> ~/Library/Logs/paper-ink.log 2>&1; cd ingest && .venv/bin/python image_index.py update >> ~/Library/Logs/paper-ink.log 2>&1
 ```
 
 - macOS blocks cron from iCloud Drive until you allow it: System Settings > Privacy & Security > **Full Disk Access** → add `/usr/sbin/cron`.
 - Overlapping runs are safe: a second run sees the lock and skips.
+- The `image_index` step costs nothing when there are no new images. It only reads new screenshots and newly annotated pages.
 - If the log shows Claude auth errors under cron (`claude -p` can't reach your login from cron's environment), set `backend = "api"` for unattended runs, or just run it on demand from Remote Control.
 
 ## Daily and weekly habits

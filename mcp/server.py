@@ -11,6 +11,7 @@ import tasks as _tasks       # local modules (run server.py as a script)
 import schedule as _schedule
 import projects as _projects
 import notion as _notion
+import images as _images
 from logging_utils import logged
 
 mcp = MCPServer("second-brain")
@@ -148,6 +149,21 @@ def schedule_task(task_id: str, date: str, start_hour: int, start_minute: int,
     step's "<path>:<line>" id. Duration defaults from the step's size. After
     scheduling, run `time-blocks:refresh` in Obsidian to re-render."""
     return _schedule.schedule_task(task_id, date, start_hour, start_minute, duration_minutes)
+
+
+# ---- knowledge: image search ------------------------------------------------
+@mcp.tool()
+@logged
+def search_images(query: str, k: int = 8, kind: str | None = None,
+                  source: str | None = None) -> dict:
+    """Search the vault's images by meaning + keywords: screenshots embedded in
+    notes (lecture frames, slides, diagrams, handwritten math — each described and
+    transcribed once by Claude) and annotated paper pages from paper_ink.
+    `kind` filters e.g. slide / lecture-frame / diagram / handwritten / chart / code /
+    annotated-page; `source` is "note-image" or "paper-page". Each result has the
+    image's absolute `path` (Read it to see the image), the `notes` that embed it,
+    a caption and description. Build/refresh the index with `make index`."""
+    return _images.search_images(query, k=k, kind=kind, source=source)
 
 
 if __name__ == "__main__":

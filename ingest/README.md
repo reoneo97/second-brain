@@ -1,7 +1,8 @@
 # ingest/ — getting knowledge into the vault
 
-`paper_ink.py` is the first ingestion route: it turns what you write on papers
-into vault notes. New here? Read [docs/ipad-day1.md](../docs/ipad-day1.md) first.
+Two scripts:
+- `paper_ink.py` turns what you write on papers into vault notes.
+- `image_index.py` makes every image in the vault searchable: note screenshots and annotated paper pages. New here? Read [docs/ipad-day1.md](../docs/ipad-day1.md) first.
 It is the full setup, with every app and why you need it.
 
 Spec: the "iPad research and remote work setup" Claude Doc (Handwritten notes
@@ -54,6 +55,35 @@ ingest/.venv/bin/python ingest/paper_ink.py status
 
 API credentials (only for `backend = "api"`): run `ant auth login`, or set
 `ANTHROPIC_API_KEY` in `~/.zshrc`. The script never prints them.
+
+## Image search (`image_index.py`)
+
+Most of the vault's images are screenshots pasted into notes: lecture frames,
+slides, diagrams, handwritten math. There are about 640 of them, in 177 notes.
+Annotated PDF pages from `paper_ink` add more over time. `image_index.py` makes
+both searchable.
+
+- **Note images.** It finds every image embedded in a `knowledge/` or `_inbox/` note (both `![](…)` and `![[…]]` styles). Claude reads each image **once**, together with the note's title, nearest heading and surrounding text. It returns:
+  - `kind` (slide, lecture-frame, diagram, handwritten, chart, code, …)
+  - `caption`
+  - `description`
+  - `text`: a verbatim transcription of the image's text, code and math, in LaTeX
+  - `keywords`
+- **Where descriptions are stored.** They live in the vault at `attachments/index/images.jsonl`, keyed by content hash. An image is never re-read unless its bytes change, and a moved or renamed image reuses its description without a Claude call.
+- **Paper pages** come straight from `attachments/handwritten/pages.jsonl` (transcription, highlights, printed text). They need no Claude call.
+- **Search is local and hybrid.** fastembed with `BAAI/bge-small-en-v1.5` (ONNX, nothing leaves the Mac) is fused with BM25 keyword scores. Searching by meaning ("how efficient is the 1D block layout") and by exact tokens ("parfor", "SUMMA") both work. Embeddings and the model cache live in `~/.local/state/paper-ink/index/` and are rebuilt incrementally.
+- **Search from Claude.** The second-brain MCP exposes `search_images(query, k?, kind?, source?)`. Results carry the image's absolute `path`, so Claude can open the hit, plus the `notes` that embed it.
+
+```bash
+make index-dry                                    # how many images still need describing
+ingest/.venv/bin/python ingest/image_index.py update --limit 20   # try 20 first, check captions
+make index                                        # describe the rest (+ rebuild the index)
+ingest/.venv/bin/python ingest/image_index.py search "SUMMA broadcast" -k 5
+ingest/.venv/bin/python ingest/image_index.py search "attention" --kind diagram
+ingest/.venv/bin/python ingest/image_index.py status
+```
+
+**Cost and time.** Indexing uses the same `backend` as `paper_ink`. With `claude-cli` it runs against your plan; with `api` it is billed per image. Config keys `index_model` / `index_effort` default to your `model` and `"low"`. With 4 workers it describes about 10 images a minute, so the first backfill of about 640 images takes roughly an hour. After that, only new screenshots are read. An interrupted run keeps its progress (it checkpoints every 10 images).
 
 ## Differences from the Claude Doc
 

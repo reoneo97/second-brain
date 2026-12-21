@@ -11,7 +11,7 @@ PY    := $(VENV)/bin/python
 PIP   := $(VENV)/bin/pip
 SERVER:= $(ROOT)/mcp/server.py
 
-.PHONY: setup venv register check audit clean help ink-setup ink-test ink-dry ink
+.PHONY: setup venv register check audit clean help ink-setup ink-test ink-dry ink index index-dry
 
 help:
 	@echo "make setup     — venv + deps + register the MCP (run once per machine)"
@@ -23,7 +23,9 @@ help:
 	@echo "make ink-setup — paper_ink venv + deps + starter config (ingest/, see docs/ipad-day1.md)"
 	@echo "make ink-dry   — paper_ink ingest --dry-run (what would be transcribed, where)"
 	@echo "make ink       — paper_ink ingest (transcribe + write notes)"
-	@echo "make ink-test  — paper_ink tests (no network, no Claude calls)"
+	@echo "make ink-test  — paper_ink + image_index tests (no network, no Claude calls)"
+	@echo "make index-dry — image_index: how many note images still need describing"
+	@echo "make index     — image_index: describe new images with Claude + rebuild the local search index"
 
 setup: venv register
 	@echo ""
@@ -74,10 +76,16 @@ ink-setup:
 	SECOND_BRAIN_VAULT="$(VAULT)" "$(INK_PY)" "$(ROOT)/ingest/paper_ink.py" init
 
 ink-test:
-	cd "$(ROOT)/ingest" && "$(INK_PY)" -m pytest -q test_paper_ink.py
+	cd "$(ROOT)/ingest" && "$(INK_PY)" -m pytest -q -p no:warnings test_paper_ink.py test_image_index.py
 
 ink-dry:
 	"$(INK_PY)" "$(ROOT)/ingest/paper_ink.py" ingest --dry-run
 
 ink:
 	"$(INK_PY)" "$(ROOT)/ingest/paper_ink.py" ingest
+
+index-dry:
+	cd "$(ROOT)/ingest" && "$(INK_PY)" image_index.py update --dry-run
+
+index:
+	cd "$(ROOT)/ingest" && "$(INK_PY)" image_index.py update
