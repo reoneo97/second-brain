@@ -108,9 +108,11 @@ def sync_occurrences(week_start: str, dry_run: bool = True) -> dict:
     `kind: habit` step's scheduled Time-Blocks slot, or a regular step whose
     `due:` date falls in this week. Each row = Title, Date, Priority, Category,
     Status — a purely tactical "what to do, which day" dashboard; no
-    container-level overview page. Upserted by (Title, Date) — refreshes an
-    existing row's Status (so ticking a step done and re-syncing updates
-    Notion) instead of duplicating. Nothing is written back to the vault.
+    container-level overview page. Upserted by (Title, Date) instead of
+    duplicating. A live push first runs pull_from_notion for the same week
+    (result under `pulled`), so it can write Notion ticks into the vault; if
+    that pull fails, nothing is pushed. It never resets a row that is Done or
+    In progress in Notion.
     `dry_run=True` (default) returns the planned rows without touching Notion."""
     return _notion.sync_occurrences(week_start=week_start, dry_run=dry_run)
 
@@ -122,10 +124,11 @@ def pull_from_notion(week_start: str, dry_run: bool = True) -> dict:
     exception to sync_occurrences' one-directional flow. A habit occurrence
     marked Done in Notion appends to the step's `## Log` (habits are marked
     done in Notion, not the vault); a step occurrence marked Done in Notion
-    (and not yet done in the vault) ticks its checkbox; a Notion row matching
-    neither a pushed habit nor step occurrence is a new item typed directly
-    into Notion, imported as a step in the Inbox container (kind: inbox) and
-    its Notion Title renamed to match so future syncs upsert it. Only
+    (and not yet done in the vault) ticks its checkbox, even if the step
+    has since moved to another day; a row typed directly into Notion is
+    imported as a step in the Inbox container (kind: inbox) and its Notion
+    Title renamed to match so future syncs upsert it. Removed rows are ignored;
+    planner rows with no matching step are listed under `unmatched`. Only
     propagates Done, never a reversion. `dry_run=True` (default) returns the
     planned actions without writing anything."""
     return _notion.pull_from_notion(week_start=week_start, dry_run=dry_run)

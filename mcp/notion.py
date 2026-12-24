@@ -16,10 +16,19 @@ never created.
 Notion or needing creds.
 """
 import datetime
+import re
 
 import config
 import schedule
 import tasks
+
+
+# Every row this module pushes is titled "<step title> — <Thu 12/24>".
+_DAY_SUFFIX_RE = re.compile(r" — (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}/\d{1,2}$")
+
+# A row in one of these states carries progress made in Notion. A push may
+# never replace it with "Not started".
+_NOTION_PROGRESS = {"Done", "In progress"}
 
 
 def _client():
@@ -47,10 +56,10 @@ def _preflight(client) -> list[str]:
     return missing
 
 
-def _find_existing(client, title: str, date: str) -> str | None:
+def _find_existing(client, title: str, date: str) -> dict | None:
     """Dedup/upsert key for occurrence rows: they have no vault-side id (a
     step's `path:line` isn't a stable Notion property), so look up by exact
-    Title + Date instead. Returns the existing page id, or None."""
+    Title + Date instead. Returns the existing page, or None."""
     resp = client.data_sources.query(
         data_source_id=config.NOTION_DATA_SOURCE_ID,
         filter={"and": [
@@ -59,7 +68,7 @@ def _find_existing(client, title: str, date: str) -> str | None:
         ]},
     )
     results = resp.get("results", [])
-    return results[0]["id"] if results else None
+    return results[0] if results else None
 
 
 def _occurrence_properties(step: dict, title: str, date: str, status: str) -> dict:
@@ -141,16 +150,17 @@ def sync_occurrences(week_start: str, dry_run: bool = True) -> dict:
     purely "what to do, on which day," no container-level overview page.
 
     Upserted by (Title, Date) — a step has no stable Notion-side id, so this
-    doubles as the dedup key. On update, a **step**'s Status is refreshed from
-    the vault (vault-authoritative); a **habit**'s Status is left untouched —
-    Notion is where habit completion actually gets marked (see
-    pull_from_notion), so re-pushing must never stomp it back to
-    "Not started". Nothing else is ever written back to the vault here."""
-    habit_plans = _habit_occurrences(week_start)
-    step_plans = _step_occurrences(week_start)
-    plans = habit_plans + step_plans
+    doubles as the dedup key.
 
+    Ticks made in Notion can't be lost by a push. This is enforced here, for
+    every caller, in two independent ways (ADR-020):
+      1. A live push always runs pull_from_notion for the same week first. If
+         the pull raises, nothing is pushed.
+      2. A push never replaces Done / In progress with "Not started", which
+         also covers a tick made between the pull and the push. A habit's
+         Status is never updated at all."""
     if dry_run:
+        plans = _collect_occurrences(week_start)
         return {"dry_run": True, "count": len(plans), "plans": [
             {"title": p["title"], "date": p["date"], "status": p["status"]}
             for p in plans]}
@@ -161,27 +171,50 @@ def sync_occurrences(week_start: str, dry_run: bool = True) -> dict:
                 "reason": "mapped options missing from the Notion schema — writing "
                           "them would create options (a schema change); aborted",
                 "missing": missing}
+    pulled = pull_from_notion(week_start, dry_run=False)
+    # Collected only now, so the plans include what the pull just changed.
+    habit_plans = _habit_occurrences(week_start)
+    plans = habit_plans + _step_occurrences(week_start)
     habit_titles = {p["title"] for p in habit_plans}
     results = []
     for p in plans:
         props = _occurrence_properties(p["step"], p["title"], p["date"], p["status"])
         if existing := _find_existing(client, p["title"], p["date"]):
-            if p["title"] in habit_titles:
+            if p["title"] in habit_titles or (
+                    p["status"] != "Done" and _status(existing) in _NOTION_PROGRESS):
                 props.pop("Status", None)
-            client.pages.update(page_id=existing, properties=props)
-            results.append({"title": p["title"], "action": "updated", "notion_id": existing})
+            client.pages.update(page_id=existing["id"], properties=props)
+            results.append({"title": p["title"], "action": "updated",
+                            "notion_id": existing["id"]})
             continue
         page = client.pages.create(
             parent={"type": "data_source_id", "data_source_id": config.NOTION_DATA_SOURCE_ID},
             properties=props)
         results.append({"title": p["title"], "action": "created", "notion_id": page["id"]})
-    return {"dry_run": False, "count": len(results), "results": results}
+    return {"dry_run": False, "count": len(results), "results": results, "pulled": pulled}
 
 
-def _row_status(client, page_id: str) -> str | None:
-    page = client.pages.retrieve(page_id)
+def _status(page: dict) -> str | None:
     status = page.get("properties", {}).get("Status", {}).get("status")
     return status.get("name") if status else None
+
+
+def _week_rows(client, week_start: str) -> list[dict]:
+    start, end = _week_bounds(week_start)
+    query = {
+        "data_source_id": config.NOTION_DATA_SOURCE_ID,
+        "filter": {"and": [
+            {"property": "Date", "date": {"on_or_after": start}},
+            {"property": "Date", "date": {"on_or_before": end}},
+        ]},
+    }
+    rows = []
+    while True:
+        resp = client.data_sources.query(**query)
+        rows += resp.get("results", [])
+        if not resp.get("has_more"):
+            return rows
+        query["start_cursor"] = resp["next_cursor"]
 
 
 def _row_title(page: dict) -> str:
@@ -201,48 +234,54 @@ def pull_from_notion(week_start: str, dry_run: bool = True) -> dict:
        -> tasks.update_task(id, {done: True}). Only propagates Done; a
        reversion in Notion is never pulled back (avoids accidentally erasing
        vault-side progress from a stray edit).
-    3. A Notion row in this week's date range matching NEITHER a pushed habit
-       nor step occurrence -> a genuinely new item typed directly into
-       Notion. Imported as a new step in the Inbox container
-       (kind: inbox), and its Notion Title is immediately renamed to match
-       the "<title> — <weekday date>" convention so the next sync_occurrences
-       upserts it instead of duplicating it."""
+    3. A row typed directly into Notion -> imported as a new step in the Inbox
+       container (kind: inbox), and its Notion Title is immediately renamed to
+       match the "<title> — <weekday date>" convention so the next
+       sync_occurrences upserts it instead of duplicating it.
+
+    Removed rows are ignored. A row that already carries the date suffix was
+    pushed by the planner, so it is never imported as new: if its step has
+    since moved to another day, a Done there still counts for that step, and
+    anything that can't be matched is returned under `unmatched`."""
     habit_plans = {(p["title"], p["date"]): p for p in _habit_occurrences(week_start)}
     step_plans = {(p["title"], p["date"]): p for p in _step_occurrences(week_start)}
-    week_start_d, week_end = _week_bounds(week_start)
+    by_title: dict[str, list[dict]] = {}
+    for step in tasks.list_tasks():
+        by_title.setdefault(step["title"], []).append(step)
 
     client = _client()
-    resp = client.data_sources.query(
-        data_source_id=config.NOTION_DATA_SOURCE_ID,
-        filter={"and": [
-            {"property": "Date", "date": {"on_or_after": week_start_d}},
-            {"property": "Date", "date": {"on_or_before": week_end}},
-        ]},
-    )
-    actions = []
-    for page in resp.get("results", []):
-        title = _row_title(page)
-        date_prop = page.get("properties", {}).get("Date", {}).get("date")
-        date = date_prop.get("start") if date_prop else None
-        status_prop = page.get("properties", {}).get("Status", {}).get("status")
-        status = status_prop.get("name") if status_prop else None
-        key = (title, date)
+    actions, unmatched = [], []
+    for page in _week_rows(client, week_start):
+        title, status = _row_title(page), _status(page)
+        date = page["properties"]["Date"]["date"]["start"][:10]
+        if not title or status == "Removed":
+            continue
 
-        if key in habit_plans and status == "Done":
-            step = habit_plans[key]["step"]
+        plan = habit_plans.get((title, date)) or step_plans.get((title, date))
+        step = plan["step"] if plan else None
+        if not step and _DAY_SUFFIX_RE.search(title):
+            matches = by_title.get(_DAY_SUFFIX_RE.sub("", title), [])
+            if status != "Done" or len(matches) != 1:
+                unmatched.append({"title": title, "date": date, "status": status})
+                continue
+            step = matches[0]
+
+        if not step:
+            # Already finished in Notion: nothing left to plan, so don't import.
+            if status != "Done":
+                actions.append({"kind": "new_item", "title": title, "date": date,
+                                "notion_id": page["id"]})
+        elif status == "Done" and step.get("kind") == "habit":
             if not tasks.is_habit_logged(step["id"], date):
                 actions.append({"kind": "habit_complete", "title": title, "date": date,
                                 "step_id": step["id"]})
-        elif key in step_plans and status == "Done" and not step_plans[key]["step"].get("done"):
-            step = step_plans[key]["step"]
+        elif status == "Done" and not step.get("done"):
             actions.append({"kind": "step_complete", "title": title, "date": date,
                             "step_id": step["id"]})
-        elif key not in habit_plans and key not in step_plans and title and date:
-            actions.append({"kind": "new_item", "title": title, "date": date,
-                            "notion_id": page["id"]})
 
     if dry_run:
-        return {"dry_run": True, "count": len(actions), "actions": actions}
+        return {"dry_run": True, "count": len(actions), "actions": actions,
+                "unmatched": unmatched}
 
     inbox = next((c for c in tasks.list_projects() if c.get("kind") == "inbox"), None)
     results = []
@@ -264,4 +303,5 @@ def pull_from_notion(week_start: str, dry_run: bool = True) -> dict:
                                 properties={"Title": {"title": [{"text": {"content": renamed}}]}})
             results.append({**a, "result": "imported to Inbox", "step_id":
                             new_step["id"] if new_step else None, "renamed_to": renamed})
-    return {"dry_run": False, "count": len(results), "results": results}
+    return {"dry_run": False, "count": len(results), "results": results,
+            "unmatched": unmatched}

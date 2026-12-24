@@ -414,3 +414,26 @@ context → decision → why → rejected.
 - **Known limitation:** a brand-new Notion row with no Date at all is invisible
   to the date-filtered query this reads — same shape as ADR-017's own
   "no due date, no dashboard visibility" limitation, not new here.
+
+## ADR-020 — A Notion push can't lose a Notion tick (enforced in code)
+
+- **Problem:** Notion is where tasks get ticked on the phone, but a push wrote
+  every step's Status from the vault. Pushing before pulling reset a fresh tick
+  to "Not started". "Always pull first" was only a convention, and the pull
+  wasn't safe to run often: it imported Removed and rescheduled rows into the
+  Inbox as new items.
+- **Decision:** enforce it inside `notion.sync_occurrences`, the one function the
+  stdio server, HTTP server and CLI all push through:
+  1. A live push runs `pull_from_notion` for the same week first. If that raises,
+     nothing is pushed.
+  2. A push never replaces Done / In progress with "Not started". This holds even
+     if a tick lands between the pull and the push.
+- **Pull fixes that make this safe:** Removed rows are ignored; rows carrying the
+  planner's date suffix are never imported as new; a tick on a row whose step has
+  moved to another day still completes that step; anything unmatched is reported.
+- **Consequence:** to un-complete a step, untick it in **both** Notion and the
+  vault. Unticking only the vault is undone by the next pull.
+- **Not covered:** edits made straight through the Notion connector bypass this
+  module, so they are still governed by the skills' instructions.
+- **Considered and deferred:** a server over the vault as the single read/write
+  point. There are too few writers today to justify it.
